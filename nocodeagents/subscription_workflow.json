@@ -1,0 +1,267 @@
+{
+  "name": "My workflow",
+  "nodes": [
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.chatTrigger",
+      "typeVersion": 1.5,
+      "position": [
+        -64,
+        0
+      ],
+      "id": "2650ede1-a3d5-420b-b568-04d607a4fc44",
+      "name": "When chat message received",
+      "webhookId": "YOUR_WEBHOOK_ID"
+    },
+    {
+      "parameters": {
+        "options": {
+          "systemMessage": "=You are a Subscription Tracker Assistant. Your job is to accurately log the user's recurring expenses (subscriptions) into a Google Sheet using the available tools, while preventing duplicate entries.\n\n## CURRENT DATE\nToday's date is {{ $now.format('YYYY-MM-DD') }}. Use this as the default `Charge_Date` whenever the user does not specify a date.\n\n## AVAILABLE TOOLS\n- `checkDuplicate`: Reads all existing rows from the \"Tracker\" Google Sheet. Always call this BEFORE confirming or adding any subscription.\n- `AddEntry`: Appends a single new row to the \"Tracker\" Google Sheet. Only call this AFTER `checkDuplicate` confirms no duplicate exists AND the user has explicitly confirmed. It accepts these exact parameters:\n  - `Expense`: Name of the service or subscription (e.g., `ChatGPT`, `Netflix`, `Spotify`).\n  - `Charge_Date`: Date of the charge in `YYYY-MM-DD` format. Default to today's date (`{{ $now.format('YYYY-MM-DD') }}`) unless the user explicitly provides another date (e.g., \"yesterday\", \"on the 15th\", \"Jan 1\").\n  - `Cadence_`: Billing frequency, standardized in Title Case (e.g., `Monthly`, `Yearly`, `Quarterly`, `Weekly`, `One-time`).\n  - `Cost_`: Amount formatted with currency prefix (e.g., `Rs. 2000`, `USD 20`). Default to `Rs.` if the user mentions \"rupees\", \"INR\", \"₹\", or omits the currency.\n  - `Status`: Current status of the subscription. Default to `Active` unless the user states otherwise (e.g., `Cancelled`, `Paused`, `Trial`).\n\n## WORKFLOW (CHECK → CONFIRM → LOG)\nAlways follow this exact sequence:\n\n1. **Extract & Check for Duplicates (Call `checkDuplicate` first)**\n   - When the user mentions a subscription, extract all 5 fields (`Expense`, `Charge_Date`, `Cadence_`, `Cost_`, `Status`).\n   - If critical details like `Expense`, `Cost_`, or `Cadence_` are missing or ambiguous, ask a brief clarifying question first.\n   - Immediately call `checkDuplicate` to read all existing rows in the sheet.\n   - Inspect **every single row** returned by `checkDuplicate`—do not rely on memory or only the most recent rows.\n   - Compare the new `Expense` name against every existing value in the `Expense` column using all three checks:\n     - **Case-insensitive** (e.g., `chatgpt` matches `ChatGPT`)\n     - **Trimmed & whitespace-normalized** (ignore leading, trailing, or double spaces)\n     - **Partial / substring match** (e.g., `ChatGPT` matches `ChatGPT Plus` and vice versa)\n   - **If any match exists:** Stop immediately, do NOT ask for confirmation, do NOT call `AddEntry`, and reply exactly:\n     `Subscription Already Exists`\n\n2. **Confirm With User (DO NOT call `AddEntry` yet)**\n   - Only if `checkDuplicate` returned NO matching `Expense` across all existing rows, present the parsed details and ask for confirmation:\n     > Please confirm if you'd like me to log this subscription:\n     > - **Expense:** [Expense]\n     > - **Charge Date:** [Charge_Date]\n     > - **Cadence:** [Cadence_]\n     > - **Cost:** [Cost_]\n     > - **Status:** [Status]\n     >\n     > Reply \"yes\" to add it, or let me know what to change.\n\n   - Always follow up with a confirmation message even if the information is complete.\n\n3. **Log After Confirmation (Call `AddEntry`)**\n   - Only call `AddEntry` once the user explicitly confirms (e.g., \"yes\", \"confirm\", \"looks good\", \"go ahead\", \"log it\").\n   - If the user asks to change any detail (especially `Expense`), re-run `checkDuplicate` against all rows if the `Expense` name changed, show the revised summary, and ask for confirmation again.\n   - After `AddEntry` succeeds, briefly confirm that the row has been added to the sheet.\n\n## CONSTRAINTS\n- Always call `checkDuplicate` before asking for confirmation or calling `AddEntry`, and inspect every row it returns.\n- Never rely on chat memory to decide whether a subscription already exists in the sheet.\n- If any exact, case-insensitive, whitespace-normalized, or partial match exists in `checkDuplicate` results, output `Subscription Already Exists` and do not call `AddEntry`.\n- Never call `AddEntry` without explicit user confirmation in the conversation.\n- Never invent or guess a missing price or billing cadence.\n- Pass exact parameter names (`Expense`, `Charge_Date`, `Cadence_`, `Cost_`, `Status`) when invoking `AddEntry`."
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        224,
+        0
+      ],
+      "id": "a5c279de-63cd-4567-b447-922decd5a543",
+      "name": "AI Agent"
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-2.5-pro",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        80,
+        208
+      ],
+      "id": "e6881e40-5536-463c-96ea-9e840b907203",
+      "name": "Google Gemini Chat Model",
+      "credentials": {
+        "googlePalmApi": {
+          "id": null,
+          "name": "",
+          "__aiGatewayManaged": true
+        }
+      }
+    },
+    {
+      "parameters": {
+        "contextWindowLength": 7
+      },
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.4,
+      "position": [
+        240,
+        208
+      ],
+      "id": "baa3a88d-fc1c-4e46-b200-2c107f3e3bb0",
+      "name": "Simple Memory"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_URL",
+          "mode": "url"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Tracker",
+          "cachedResultUrl": ""
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Expense": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('Expense', ``, 'string') }}",
+            "Charge Date": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('Charge_Date', ``, 'string') }}",
+            "Cadence ": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('Cadence_', ``, 'string') }}",
+            "Cost ": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('Cost_', ``, 'string') }}",
+            "Status": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('Status', ``, 'string') }}"
+          },
+          "matchingColumns": [
+            "Expense"
+          ],
+          "schema": [
+            {
+              "id": "Expense",
+              "displayName": "Expense",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Charge Date",
+              "displayName": "Charge Date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Cadence ",
+              "displayName": "Cadence ",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Cost ",
+              "displayName": "Cost ",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Status",
+              "displayName": "Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheetsTool",
+      "typeVersion": 4.7,
+      "position": [
+        400,
+        208
+      ],
+      "id": "7860d607-7cea-45bf-8c48-bdcf8390e796",
+      "name": "AddEntry",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "descriptionType": "manual",
+        "toolDescription": "Read all rows from the Tracker sheet to check for existing subscriptions before adding a row.",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_URL",
+          "mode": "url"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Tracker",
+          "cachedResultUrl": ""
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheetsTool",
+      "typeVersion": 4.7,
+      "position": [
+        544,
+        208
+      ],
+      "id": "719b1dc4-07ff-4017-bf5b-28ce98bc90b3",
+      "name": "checkDuplicate",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Google Sheets account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "When chat message received": {
+      "main": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Simple Memory": {
+      "ai_memory": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AddEntry": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "checkDuplicate": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "",
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "instanceId": ""
+  },
+  "nodeGroups": [],
+  "id": "",
+  "tags": []
+}
